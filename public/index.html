@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex,nofollow">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="theme-color" content="#f6f4ec">
@@ -18,7 +18,17 @@
       </svg>
       <span>JAM’S NOTEBOOK</span>
     </a>
-    <button id="lock" class="quiet" type="button" hidden>退出</button>
+    <div class="masthead-actions">
+      <button id="toggle-filters" class="mobile-tool" type="button" aria-expanded="false" aria-controls="controls-panel" hidden>
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>
+        </svg>
+        <span>筛选</span>
+        <span id="filter-dot" class="filter-dot" hidden aria-hidden="true"></span>
+      </button>
+      <button id="toggle-view" class="mobile-tool" type="button" hidden>列表</button>
+      <button id="lock" class="quiet" type="button" hidden>退出</button>
+    </div>
   </header>
   <main class="layout">
     <section class="intro" aria-labelledby="page-title">
@@ -34,7 +44,12 @@
       <p id="status-error" class="error" role="alert" hidden></p>
     </section>
     <section id="notebook" aria-label="笔记条目" hidden>
-      <div class="panel controls">
+      <div id="controls-backdrop" class="controls-backdrop" hidden></div>
+      <div id="controls-panel" class="panel controls">
+        <div class="controls-sheet-header">
+          <span>搜索与筛选</span>
+          <button id="close-filters" class="quiet" type="button">完成</button>
+        </div>
         <label class="search">
           <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
             <circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>
@@ -59,6 +74,24 @@
       <div id="entries"></div>
       <p id="empty" class="panel empty" hidden>这里没有符合条件的条目。</p>
       <button id="more" class="panel more" type="button" hidden></button>
+      <nav id="deck-dock" class="deck-dock" aria-label="卡片切换" hidden>
+        <button id="deck-prev" class="deck-nav" type="button" aria-label="上一条">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m15 18-6-6 6-6"/>
+          </svg>
+          <span>上一条</span>
+        </button>
+        <div class="deck-progress">
+          <span id="deck-counter" class="deck-counter" role="status" aria-live="polite"></span>
+          <div class="deck-bar" aria-hidden="true"><span id="deck-bar-fill"></span></div>
+        </div>
+        <button id="deck-next" class="deck-nav" type="button" aria-label="下一条">
+          <span>下一条</span>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m9 18 6-6-6-6"/>
+          </svg>
+        </button>
+      </nav>
     </section>
     <footer>JAM’S NOTEBOOK <span>·</span> 英语积累笔记本</footer>
   </main>
@@ -79,13 +112,15 @@
         </div>
         <span class="frequency" hidden></span>
       </header>
-      <div class="scene"><span class="field-label">场景</span><p></p></div>
-      <dl class="notes">
-        <div class="field"><dt class="field-label">意思</dt><dd data-field="meaning_zh"></dd></div>
-        <div class="field"><dt class="field-label">用法</dt><dd data-field="usage_note"></dd></div>
-        <div class="field example"><dt class="field-label">例句</dt><dd data-field="example" lang="en"></dd></div>
-        <div class="field original"><dt class="field-label">原句</dt><dd data-field="original_sentence" lang="en"></dd></div>
-      </dl>
+      <div class="entry-body">
+        <div class="scene"><span class="field-label">场景</span><p></p></div>
+        <dl class="notes">
+          <div class="field"><dt class="field-label">意思</dt><dd data-field="meaning_zh"></dd></div>
+          <div class="field"><dt class="field-label">用法</dt><dd data-field="usage_note"></dd></div>
+          <div class="field example"><dt class="field-label">例句</dt><dd data-field="example" lang="en"></dd></div>
+          <div class="field original"><dt class="field-label">原句</dt><dd data-field="original_sentence" lang="en"></dd></div>
+        </dl>
+      </div>
       <footer class="entry-footer">
         <ul class="entry-source" aria-label="来源" hidden></ul>
         <button class="mark" type="button"></button>

@@ -36,7 +36,7 @@ function jsonResponse(body, status = 200) {
   });
 }
 
-async function boot(handler, { token = '' } = {}) {
+async function boot(handler, { token = '', mobile = false } = {}) {
   vi.resetModules();
   window.happyDOM?.setURL('https://phrasefolio.fullstackjam.com/');
   document.open();
@@ -48,6 +48,12 @@ async function boot(handler, { token = '' } = {}) {
   vi.spyOn(location, 'assign').mockImplementation((url) => {
     assigned.push(String(url));
   });
+  vi.stubGlobal('matchMedia', vi.fn((query) => ({
+    matches: query === '(max-width: 640px)' ? mobile : false,
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  })));
   const fetchMock = vi.fn(async (input, init) => handler(String(input), init ?? {}));
   vi.stubGlobal('fetch', fetchMock);
   const app = await import('../public/app.js');
@@ -161,5 +167,194 @@ describe('auth is not cleared by an outage', () => {
     expect(loaded.assigned).toEqual([login]);
     expect(document.getElementById('login-form')).toBeNull();
     expect(document.getElementById('token')).toBeNull();
+  });
+});
+
+describe('mobile swipe card deck', () => {
+  const sampleEntries = [
+    {
+      id: 1,
+      expression: 'follow through',
+      seen_count: 3,
+      known: false,
+      scene_zh: '跟进工作中的迁移计划。',
+      meaning_zh: '把事情做到底',
+      usage_note: '常接 on。',
+      example: 'I will follow through.',
+      original_sentence: 'We need to follow through on the plan.',
+      source: '',
+    },
+    {
+      id: 2,
+      expression: 'double down',
+      seen_count: 2,
+      known: false,
+      scene_zh: '坚持原有投入并加码。',
+      meaning_zh: '加倍投入',
+      usage_note: '常接 on。',
+      example: 'They doubled down on mobile UX.',
+      original_sentence: 'We decided to double down on quality.',
+      source: '',
+    },
+    {
+      id: 3,
+      expression: 'iron out',
+      seen_count: 1,
+      known: false,
+      scene_zh: '上线前消除细节问题。',
+      meaning_zh: '解决细节问题',
+      usage_note: '',
+      example: 'Let us iron out the remaining bugs.',
+      original_sentence: 'We ironed out the edge cases.',
+      source: '',
+    },
+  ];
+
+  function activeTitle() {
+    return document.querySelector('[data-active-slot="true"] h2')?.textContent;
+  }
+
+  function swipe(element, { startX, endX, startY = 200, endY = 200 }) {
+    const EventCtor = globalThis.PointerEvent ?? MouseEvent;
+    element.dispatchEvent(new EventCtor('pointerdown', {
+      bubbles: true, clientX: startX, clientY: startY, pointerId: 1, pointerType: 'touch',
+    }));
+    element.dispatchEvent(new EventCtor('pointermove', {
+      bubbles: true, clientX: endX, clientY: endY, pointerId: 1, pointerType: 'touch',
+    }));
+    element.dispatchEvent(new EventCtor('pointerup', {
+      bubbles: true, clientX: endX, clientY: endY, pointerId: 1, pointerType: 'touch',
+    }));
+  }
+
+  it('defaults to full-screen card deck on mobile and navigates via swipe, buttons, and keys', async () => {
+    await boot(async (input) => {
+      if (requestUrl(input).includes('/api/session')) {
+        return jsonResponse({ access: true, principal: 'human', logout: logoutUrl });
+      }
+      return jsonResponse({ entries: sampleEntries, total: 3, count: 3, sources: [] });
+    }, { mobile: true });
+
+    expect(document.body.classList.contains('is-deck')).toBe(true);
+    expect(document.getElementById('deck-dock').hidden).toBe(false);
+    expect(document.getElementById('toggle-view').hidden).toBe(false);
+    expect(document.getElementById('toggle-view').textContent).toBe('列表');
+    expect(document.getElementById('toggle-filters').hidden).toBe(false);
+    expect(document.getElementById('deck-counter').textContent).toBe('1 / 3');
+    expect(document.getElementById('deck-prev').disabled).toBe(true);
+    expect(document.getElementById('deck-next').disabled).toBe(false);
+    expect(activeTitle()).toBe('follow through');
+
+    const entriesEl = document.getElementById('entries');
+
+    // Vertical scroll gesture should not change card
+    swipe(entriesEl, { startX: 200, endX: 195, startY: 320, endY: 140 });
+    expect(activeTitle()).toBe('follow through');
+
+    // Swipe right on first card stays on first card
+    swipe(entriesEl, { startX: 80, endX: 260 });
+    expect(activeTitle()).toBe('follow through');
+
+    // Swipe left advances to next card
+    swipe(entriesEl, { startX: 280, endX: 120 });
+    expect(activeTitle()).toBe('double down');
+    expect(document.getElementById('deck-counter').textContent).toBe('2 / 3');
+    expect(document.getElementById('deck-prev').disabled).toBe(false);
+
+    // Next button advances to last card
+    document.getElementById('deck-next').click();
+    expect(activeTitle()).toBe('iron out');
+    expect(document.getElementById('deck-counter').textContent).toBe('3 / 3');
+    expect(document.getElementById('deck-next').disabled).toBe(true);
+
+    // Swipe right goes back to previous card
+    swipe(entriesEl, { startX: 100, endX: 260 });
+    expect(activeTitle()).toBe('double down');
+
+    // Keyboard ArrowLeft goes to first card
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    expect(activeTitle()).toBe('follow through');
+  });
+
+  it('toggles between card deck and list view and opens collapsible filters on mobile', async () => {
+    await boot(async (input) => {
+      if (requestUrl(input).includes('/api/session')) {
+        return jsonResponse({ access: true, principal: 'human', logout: logoutUrl });
+      }
+      return jsonResponse({ entries: sampleEntries, total: 3, count: 3, sources: [] });
+    }, { mobile: true });
+
+    // Open and close mobile filter sheet
+    document.getElementById('toggle-filters').click();
+    expect(document.body.classList.contains('is-filters-open')).toBe(true);
+    expect(document.getElementById('controls-backdrop').hidden).toBe(false);
+    document.getElementById('close-filters').click();
+    expect(document.body.classList.contains('is-filters-open')).toBe(false);
+
+    // Switch to list view
+    document.getElementById('toggle-view').click();
+    expect(document.body.classList.contains('is-deck')).toBe(false);
+    expect(document.getElementById('deck-dock').hidden).toBe(true);
+    expect(document.getElementById('toggle-filters').hidden).toBe(true);
+    expect(document.getElementById('toggle-view').textContent).toBe('卡片');
+    expect(document.querySelectorAll('#entries > article.entry')).toHaveLength(3);
+
+    // Switch back to card view
+    document.getElementById('toggle-view').click();
+    expect(document.body.classList.contains('is-deck')).toBe(true);
+    expect(document.getElementById('deck-dock').hidden).toBe(false);
+    expect(activeTitle()).toBe('follow through');
+  });
+
+  it('advances smoothly on mark known and returns to the undone card on undo', async () => {
+    const store = sampleEntries.map((item) => ({ ...item }));
+    await boot(async (input, init) => {
+      const url = requestUrl(input);
+      if (url.includes('/api/session')) {
+        return jsonResponse({ access: true, principal: 'human', logout: logoutUrl });
+      }
+      const match = url.match(/\/api\/entries\/(\d+)\/known/);
+      if (match) {
+        const id = Number(match[1]);
+        const body = JSON.parse(init.body);
+        const item = store.find((entry) => entry.id === id);
+        item.known = body.known;
+        return jsonResponse(item);
+      }
+      const listItems = url.includes('known=false') ? store.filter((entry) => !entry.known) : store;
+      return jsonResponse({ entries: listItems, total: store.length, count: listItems.length, sources: [] });
+    }, { mobile: true });
+
+    // Move to second card and mark known
+    document.getElementById('deck-next').click();
+    expect(activeTitle()).toBe('double down');
+    document.querySelector('[data-active-slot="true"] .mark').click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(activeTitle()).toBe('iron out');
+    expect(document.getElementById('deck-counter').textContent).toBe('2 / 2');
+    expect(document.getElementById('undo').hidden).toBe(false);
+
+    // Undo should restore "double down" and focus it
+    document.getElementById('undo').click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(activeTitle()).toBe('double down');
+    expect(document.getElementById('deck-counter').textContent).toBe('2 / 3');
+  });
+
+  it('keeps desktop in standard list mode', async () => {
+    await boot(async (input) => {
+      if (requestUrl(input).includes('/api/session')) {
+        return jsonResponse({ access: true, principal: 'human', logout: logoutUrl });
+      }
+      return jsonResponse({ entries: sampleEntries, total: 3, count: 3, sources: [] });
+    }, { mobile: false });
+
+    expect(document.body.classList.contains('is-deck')).toBe(false);
+    expect(document.getElementById('deck-dock').hidden).toBe(true);
+    expect(document.getElementById('toggle-view').hidden).toBe(true);
+    expect(document.getElementById('toggle-filters').hidden).toBe(true);
+    expect(document.querySelectorAll('#entries > article.entry')).toHaveLength(3);
   });
 });

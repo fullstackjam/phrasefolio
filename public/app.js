@@ -10,6 +10,9 @@ const list = $('entries');
 const template = $('entry-template');
 const PAGE_SIZE = 24;
 const ACCESS_ISSUER = 'https://fullstackjam.cloudflareaccess.com';
+const MOBILE_MEDIA = '(max-width: 640px)';
+const mobileQuery = globalThis.matchMedia?.(MOBILE_MEDIA);
+const reducedMotionQuery = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
 const markRequests = new Map();
 let logoutUrl = '';
 let loaded;
@@ -18,6 +21,16 @@ let searchTimer;
 let noticeTimer;
 let undoEntry;
 let limit = PAGE_SIZE;
+let mobileView = 'deck';
+let filtersOpen = false;
+let deckIndex = 0;
+let activeEntryId;
+let pendingFocusEntryId;
+let currentEntries = [];
+let deckTrack;
+let deckAnimation;
+let gesture;
+let suppressClickUntil = 0;
 
 function allowedAccessUrl(value) {
   let url;
@@ -67,11 +80,54 @@ async function api(path, { data, signal } = {}) {
   return result;
 }
 
+function isMobileViewport() {
+  return Boolean(mobileQuery?.matches);
+}
+
+function isDeckMode() {
+  return isMobileViewport() && mobileView === 'deck' && !$('notebook').hidden;
+}
+
+function hasActiveFilters() {
+  return Boolean(search.value || source.value || sort.value !== 'seen' || !hideKnown.checked);
+}
+
+function setFiltersOpen(open) {
+  filtersOpen = Boolean(open) && isDeckMode();
+  document.body.classList.toggle('is-filters-open', filtersOpen);
+  $('controls-backdrop').hidden = !filtersOpen;
+  $('toggle-filters').setAttribute('aria-expanded', String(filtersOpen));
+}
+
+function syncChrome() {
+  const notebookVisible = !$('notebook').hidden;
+  const mobile = isMobileViewport() && notebookVisible;
+  const deck = isDeckMode();
+  document.body.classList.toggle('is-deck', deck);
+  const toggleView = $('toggle-view');
+  toggleView.hidden = !mobile;
+  toggleView.textContent = deck ? '列表' : '卡片';
+  toggleView.setAttribute('aria-label', deck ? '切换到列表视图' : '切换到卡片视图');
+  $('toggle-filters').hidden = !deck;
+  const filtered = hasActiveFilters();
+  $('filter-dot').hidden = !filtered;
+  document.querySelector('.list-header')?.classList.toggle('has-filters', filtered);
+  if (!deck && filtersOpen) setFiltersOpen(false);
+  else {
+    document.body.classList.toggle('is-filters-open', filtersOpen && deck);
+    $('controls-backdrop').hidden = !(filtersOpen && deck);
+    $('toggle-filters').setAttribute('aria-expanded', String(filtersOpen && deck));
+  }
+}
+
 function showOutage(message) {
   listRequest?.abort();
+  finishDeckAnimation(false);
   $('notebook').hidden = true;
   $('lock').hidden = true;
   $('notice').hidden = true;
+  $('deck-dock').hidden = true;
+  syncChrome();
   $('status').hidden = false;
   $('status-error').textContent = message;
   $('status-error').hidden = false;
@@ -133,16 +189,157 @@ function renderEntry(entry) {
   return card;
 }
 
+function finishDeckAnimation(applyTarget = true) {
+  if (!deckAnimation) return;
+  const { targetIndex, cleanup } = deckAnimation;
+  deckAnimation = undefined;
+  cleanup();
+  if (applyTarget && targetIndex !== deckIndex) {
+    deckIndex = Math.max(0, Math.min(targetIndex, currentEntries.length - 1));
+    activeEntryId = currentEntries[deckIndex]?.id;
+    renderList();
+  }
+}
+
+function createDeckSlot(entry, active) {
+  const slot = document.createElement('div');
+  slot.className = 'deck-slot';
+  if (entry) {
+    slot.append(renderEntry(entry));
+  }
+  if (!active) {
+    slot.setAttribute('aria-hidden', 'true');
+    if ('inert' in slot) slot.inert = true;
+  } else {
+    slot.dataset.activeSlot = 'true';
+  }
+  return slot;
+}
+
+function renderDeck(entries) {
+  if (entries.length === 0) {
+    deckIndex = 0;
+    activeEntryId = undefined;
+    pendingFocusEntryId = undefined;
+    deckTrack = undefined;
+    list.classList.remove('deck-viewport', 'is-dragging');
+    list.replaceChildren();
+    $('deck-dock').hidden = true;
+    return;
+  }
+
+  if (pendingFocusEntryId !== undefined) {
+    const found = entries.findIndex((entry) => entry.id === pendingFocusEntryId);
+    if (found !== -1) {
+      deckIndex = found;
+      pendingFocusEntryId = undefined;
+    }
+  } else if (activeEntryId !== undefined) {
+    const found = entries.findIndex((entry) => entry.id === activeEntryId);
+    if (found !== -1) deckIndex = found;
+  }
+
+  deckIndex = Math.max(0, Math.min(deckIndex, entries.length - 1));
+  activeEntryId = entries[deckIndex].id;
+
+  const track = document.createElement('div');
+  track.className = 'deck-track';
+  track.append(
+    createDeckSlot(entries[deckIndex - 1], false),
+    createDeckSlot(entries[deckIndex], true),
+    createDeckSlot(entries[deckIndex + 1], false),
+  );
+  track.style.transform = 'translate3d(-100%, 0, 0)';
+
+  deckTrack = track;
+  list.classList.add('deck-viewport');
+  list.classList.remove('is-dragging');
+  list.replaceChildren(track);
+
+  $('deck-dock').hidden = false;
+  $('deck-prev').disabled = deckIndex <= 0;
+  $('deck-next').disabled = deckIndex >= entries.length - 1;
+  $('deck-counter').textContent = (deckIndex + 1) + ' / ' + entries.length;
+  $('deck-bar-fill').style.width = (((deckIndex + 1) / entries.length) * 100) + '%';
+}
+
+function animateDeckTo(targetIndex, direction) {
+  finishDeckAnimation(true);
+  const clamped = Math.max(0, Math.min(targetIndex, currentEntries.length - 1));
+  if (!deckTrack || !isDeckMode()) {
+    if (clamped !== deckIndex) {
+      deckIndex = clamped;
+      activeEntryId = currentEntries[deckIndex]?.id;
+      renderList();
+    }
+    return;
+  }
+
+  const finalTransform = direction > 0
+    ? 'translate3d(-200%, 0, 0)'
+    : direction < 0
+      ? 'translate3d(0%, 0, 0)'
+      : 'translate3d(-100%, 0, 0)';
+
+  const skipMotion = Boolean(reducedMotionQuery?.matches) || list.clientWidth === 0;
+  if (skipMotion) {
+    deckTrack.classList.remove('is-animating');
+    deckTrack.style.transform = 'translate3d(-100%, 0, 0)';
+    if (clamped !== deckIndex) {
+      deckIndex = clamped;
+      activeEntryId = currentEntries[deckIndex]?.id;
+      renderList();
+    }
+    return;
+  }
+
+  const track = deckTrack;
+  const onTransitionEnd = (event) => {
+    if (event.target === track && event.propertyName === 'transform') finishDeckAnimation(true);
+  };
+  const timer = setTimeout(() => finishDeckAnimation(true), 320);
+  const cleanup = () => {
+    clearTimeout(timer);
+    track.removeEventListener('transitionend', onTransitionEnd);
+    track.classList.remove('is-animating');
+  };
+  deckAnimation = { targetIndex: clamped, cleanup };
+  track.addEventListener('transitionend', onTransitionEnd);
+  void track.offsetWidth;
+  track.classList.add('is-animating');
+  track.style.transform = finalTransform;
+}
+
+function stepDeck(delta) {
+  if (!isDeckMode() || currentEntries.length === 0) return;
+  finishDeckAnimation(true);
+  const nextIndex = deckIndex + delta;
+  if (nextIndex < 0 || nextIndex >= currentEntries.length) return;
+  animateDeckTo(nextIndex, delta > 0 ? 1 : -1);
+}
+
 function renderList() {
   if (!loaded) return;
+  finishDeckAnimation(false);
+  gesture = undefined;
   const entries = loaded.entries
     .map((entry) => ({ ...entry, known: markRequests.get(entry.id)?.known ?? entry.known }))
     .filter((entry) => !hideKnown.checked || !entry.known);
+  currentEntries = entries;
   $('summary').textContent = '显示 ' + entries.length + ' / ' + loaded.total + ' 条';
   $('empty').hidden = entries.length > 0;
+  $('reset').hidden = !hasActiveFilters();
+  syncChrome();
+  if (isDeckMode()) {
+    $('more').hidden = true;
+    renderDeck(entries);
+    return;
+  }
+  deckTrack = undefined;
+  list.classList.remove('deck-viewport', 'is-dragging');
+  $('deck-dock').hidden = true;
   $('more').hidden = entries.length <= limit;
   $('more').textContent = '再看 ' + Math.min(PAGE_SIZE, entries.length - limit) + ' 条';
-  $('reset').hidden = !search.value && !source.value && sort.value === 'seen' && hideKnown.checked;
   list.replaceChildren(...entries.slice(0, limit).map(renderEntry));
 }
 
@@ -181,7 +378,11 @@ async function refresh() {
       return;
     }
     loaded = undefined;
+    currentEntries = [];
+    deckTrack = undefined;
+    list.classList.remove('deck-viewport', 'is-dragging');
     list.replaceChildren();
+    $('deck-dock').hidden = true;
     $('summary').textContent = '';
     $('empty').hidden = true;
     $('more').hidden = true;
@@ -228,12 +429,18 @@ async function changeKnown(entry, known) {
 function filterChanged() {
   clearTimeout(searchTimer);
   limit = PAGE_SIZE;
+  deckIndex = 0;
+  activeEntryId = undefined;
+  pendingFocusEntryId = undefined;
   refresh();
 }
 
 search.addEventListener('input', () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(filterChanged, 180);
+});
+search.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' && filtersOpen) setFiltersOpen(false);
 });
 for (const element of [source, sort, hideKnown]) element.addEventListener('change', filterChanged);
 $('reset').addEventListener('click', () => {
@@ -243,6 +450,19 @@ $('reset').addEventListener('click', () => {
   hideKnown.checked = true;
   filterChanged();
 });
+$('toggle-filters').addEventListener('click', () => {
+  setFiltersOpen(!filtersOpen);
+  if (filtersOpen) search.focus();
+});
+$('close-filters').addEventListener('click', () => setFiltersOpen(false));
+$('controls-backdrop').addEventListener('click', () => setFiltersOpen(false));
+$('toggle-view').addEventListener('click', () => {
+  mobileView = mobileView === 'deck' ? 'list' : 'deck';
+  setFiltersOpen(false);
+  renderList();
+});
+$('deck-prev').addEventListener('click', () => stepDeck(-1));
+$('deck-next').addEventListener('click', () => stepDeck(1));
 $('more').addEventListener('click', () => {
   const previousLimit = limit;
   limit += PAGE_SIZE;
@@ -255,7 +475,109 @@ $('lock').addEventListener('click', () => {
   location.assign(target);
 });
 $('undo').addEventListener('click', () => {
-  if (undoEntry) changeKnown(undoEntry, false);
+  if (undoEntry) {
+    pendingFocusEntryId = undoEntry.id;
+    changeKnown(undoEntry, false);
+  }
+});
+
+list.addEventListener('pointerdown', (event) => {
+  if (!isDeckMode() || !deckTrack || currentEntries.length === 0 || filtersOpen) return;
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  if (gesture) return;
+  if (event.target?.closest?.('input, select, textarea')) return;
+  finishDeckAnimation(true);
+  gesture = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    startTime: performance.now(),
+    dx: 0,
+    mode: 'pending',
+  };
+});
+
+list.addEventListener('pointermove', (event) => {
+  if (!gesture || event.pointerId !== gesture.pointerId || !deckTrack) return;
+  const dx = event.clientX - gesture.startX;
+  const dy = event.clientY - gesture.startY;
+  if (gesture.mode === 'pending') {
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+    if (Math.abs(dy) > Math.abs(dx) * 1.1) {
+      gesture.mode = 'scroll';
+      return;
+    }
+    gesture.mode = 'swipe';
+    list.classList.add('is-dragging');
+    deckTrack.classList.remove('is-animating');
+    try { list.setPointerCapture?.(event.pointerId); } catch {}
+  }
+  if (gesture.mode !== 'swipe') return;
+  gesture.dx = dx;
+  const atStart = deckIndex === 0 && dx > 0;
+  const atEnd = deckIndex === currentEntries.length - 1 && dx < 0;
+  const visualDx = (atStart || atEnd) ? Math.max(-84, Math.min(84, dx * 0.28)) : dx;
+  deckTrack.style.transform = `translate3d(calc(-100% + ${visualDx}px), 0, 0)`;
+});
+
+function finishPointer(event, cancelled) {
+  if (!gesture || event.pointerId !== gesture.pointerId) return;
+  const active = gesture;
+  gesture = undefined;
+  list.classList.remove('is-dragging');
+  try {
+    if (list.hasPointerCapture?.(active.pointerId)) list.releasePointerCapture(active.pointerId);
+  } catch {}
+  if (active.mode !== 'swipe') return;
+  suppressClickUntil = performance.now() + 320;
+  if (cancelled) {
+    animateDeckTo(deckIndex, 0);
+    return;
+  }
+  const width = list.clientWidth || window.innerWidth || 375;
+  const threshold = Math.min(width * 0.22, 88);
+  const dt = Math.max(1, performance.now() - active.startTime);
+  const velocity = active.dx / dt;
+  const canNext = deckIndex < currentEntries.length - 1;
+  const canPrev = deckIndex > 0;
+  if (canNext && (active.dx <= -threshold || (velocity <= -0.42 && active.dx <= -24))) {
+    animateDeckTo(deckIndex + 1, 1);
+  } else if (canPrev && (active.dx >= threshold || (velocity >= 0.42 && active.dx >= 24))) {
+    animateDeckTo(deckIndex - 1, -1);
+  } else {
+    animateDeckTo(deckIndex, 0);
+  }
+}
+
+list.addEventListener('pointerup', (event) => finishPointer(event, false));
+list.addEventListener('pointercancel', (event) => finishPointer(event, true));
+list.addEventListener('click', (event) => {
+  if (performance.now() < suppressClickUntil) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && filtersOpen) {
+    setFiltersOpen(false);
+    return;
+  }
+  if (!isDeckMode() || filtersOpen || currentEntries.length === 0) return;
+  if (event.target?.closest?.('input, select, textarea, [contenteditable]')) return;
+  if (event.key === 'ArrowRight') {
+    event.preventDefault();
+    stepDeck(1);
+  } else if (event.key === 'ArrowLeft') {
+    event.preventDefault();
+    stepDeck(-1);
+  }
+});
+
+mobileQuery?.addEventListener?.('change', () => {
+  if (!isMobileViewport()) setFiltersOpen(false);
+  if (loaded) renderList();
+  else syncChrome();
 });
 
 async function start() {
@@ -289,7 +611,7 @@ async function start() {
   }
   logoutUrl = typeof body.logout === 'string' ? body.logout : '';
   await refresh();
-  if (!$('notebook').hidden) search.focus();
+  if (!$('notebook').hidden && !isMobileViewport()) search.focus();
 }
 
 export const ready = start();
