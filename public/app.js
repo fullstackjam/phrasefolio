@@ -174,13 +174,16 @@ function renderEntry(entry) {
     field.textContent = text;
     field.parentElement.hidden = !text;
   }
-  const sources = card.querySelector('.entry-source');
-  for (const text of splitSources(entry.source)) {
+  const sourceList = card.querySelector('.entry-source');
+  const sourceParts = splitSources(entry.source);
+  for (const text of sourceParts) {
     const item = document.createElement('li');
     addLinks(item, text);
-    sources.append(item);
+    sourceList.append(item);
   }
-  sources.hidden = !sources.childElementCount;
+  const sourceDetails = card.querySelector('.entry-sources');
+  if (sourceParts.length === 0) sourceDetails.hidden = true;
+  else sourceDetails.querySelector('summary').textContent = '来源 (' + sourceParts.length + ')';
   const mark = card.querySelector('.mark');
   mark.textContent = entry.known ? '✓ 已认识 · 撤销' : '已认识';
   mark.setAttribute('aria-pressed', String(entry.known));

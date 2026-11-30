@@ -343,6 +343,36 @@ describe('mobile swipe card deck', () => {
     expect(document.getElementById('deck-counter').textContent).toBe('2 / 3');
   });
 
+  it('collapses sources after the word content and keeps the mark button', async () => {
+    const sourced = {
+      ...sampleEntries[0],
+      source: 'Claude Code https://claude.dev/blog/code-review | Thorsten Ball https://example.com/agents | The Story of Mel https://example.com/mel',
+    };
+    await boot(async (input) => {
+      if (requestUrl(input).includes('/api/session')) {
+        return jsonResponse({ access: true, principal: 'human', logout: logoutUrl });
+      }
+      return jsonResponse({ entries: [sourced, sampleEntries[1]], total: 2, count: 2, sources: [] });
+    }, { mobile: true });
+
+    const card = document.querySelector('[data-active-slot="true"] .entry');
+    const details = card.querySelector('.entry-sources');
+    const body = card.querySelector('.entry-body');
+    expect(details.tagName).toBe('DETAILS');
+    expect(details.open).toBe(false);
+    expect(details.hidden).toBe(false);
+    expect(body.contains(details)).toBe(true);
+    expect(details.querySelector('summary').textContent).toBe('来源 (3)');
+    expect(details.querySelectorAll('a')).toHaveLength(3);
+    expect(card.querySelector('.entry-footer .entry-source')).toBeNull();
+    expect(card.querySelector('.mark').textContent).toBe('已认识');
+    expect(card.querySelector('.speech').textContent).toContain('美音');
+
+    document.getElementById('deck-next').click();
+    const emptySources = document.querySelector('[data-active-slot="true"] .entry-sources');
+    expect(emptySources.hidden).toBe(true);
+  });
+
   it('keeps desktop in standard list mode', async () => {
     await boot(async (input) => {
       if (requestUrl(input).includes('/api/session')) {
