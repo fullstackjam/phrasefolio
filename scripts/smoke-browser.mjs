@@ -205,6 +205,34 @@ async function runViewportCheck(browser, baseUrl, { name, width, height, mobile 
       const secondTitle = await page.textContent('[data-active-slot="true"] h2');
       assert.equal(secondTitle, 'double down', `[${name}] next button should advance to card 2`);
 
+      // Real touch swipe starting on a card descendant (verifies implicit capture transfer)
+      const swipeStart = await page.locator('[data-active-slot="true"] .scene p').boundingBox();
+      assert.ok(swipeStart, `[${name}] expected visible card text to start touch swipe`);
+      const cdp = await context.newCDPSession(page);
+      const startX = Math.round(swipeStart.x + swipeStart.width * 0.8);
+      const startY = Math.round(swipeStart.y + swipeStart.height * 0.5);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: startX, y: startY, id: 1 }],
+      });
+      for (const offset of [20, 60, 120, 180]) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: Math.max(10, startX - offset), y: startY, id: 1 }],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      });
+      await page.waitForFunction(
+        () => document.getElementById('deck-counter')?.textContent === '3 / 3',
+        undefined,
+        { timeout: 3000 },
+      );
+      const thirdTitle = await page.textContent('[data-active-slot="true"] h2');
+      assert.equal(thirdTitle, 'iron out', `[${name}] touch swipe from card descendant should advance to card 3`);
+
       // Open/close filter sheet and toggle list/card view
       await page.click('#toggle-filters');
       await page.waitForSelector('body.is-filters-open');
@@ -219,7 +247,7 @@ async function runViewportCheck(browser, baseUrl, { name, width, height, mobile 
       await page.click('#toggle-view');
       await page.waitForSelector('body.is-deck');
       const restoredCounter = await page.textContent('#deck-counter');
-      assert.equal(restoredCounter, '2 / 3', `[${name}] switching back to deck should preserve active card`);
+      assert.equal(restoredCounter, '3 / 3', `[${name}] switching back to deck should preserve active card`);
     } else {
       const desktop = await page.evaluate(() => ({
         isDeck: document.body.classList.contains('is-deck'),

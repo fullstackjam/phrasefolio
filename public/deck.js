@@ -243,7 +243,9 @@ export function createDeckController({
     const { signal } = gestureAbort;
     window.addEventListener('pointerup', (upEvent) => finishPointer(upEvent, false), { signal });
     window.addEventListener('pointercancel', (cancelEvent) => finishPointer(cancelEvent, true), { signal });
-    list.addEventListener('lostpointercapture', (lostEvent) => finishPointer(lostEvent, true), { signal });
+    list.addEventListener('lostpointercapture', (lostEvent) => {
+      if (lostEvent.target === list) finishPointer(lostEvent, true);
+    }, { signal });
   });
 
   list.addEventListener('pointermove', (event) => {

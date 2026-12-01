@@ -401,6 +401,42 @@ describe('mobile swipe card deck', () => {
     expect(activeTitle()).toBe('double down');
   });
 
+  it('ignores bubbling lostpointercapture from card descendants during touch swipe', async () => {
+    await boot(async (input) => {
+      if (requestUrl(input).includes('/api/session')) {
+        return jsonResponse({ access: true, principal: 'human', logout: logoutUrl });
+      }
+      return jsonResponse({ entries: sampleEntries, total: 3, count: 3, sources: [] });
+    }, { mobile: true });
+
+    const entriesEl = document.getElementById('entries');
+    const descendant = entriesEl.querySelector('[data-active-slot="true"] h2');
+    const EventCtor = globalThis.PointerEvent ?? MouseEvent;
+
+    // Touch start on a card descendant (implicit pointer capture target on touch devices)
+    descendant.dispatchEvent(new EventCtor('pointerdown', {
+      bubbles: true, clientX: 280, clientY: 200, pointerId: 1, pointerType: 'touch',
+    }));
+    // Horizontal move transfers capture to #entries, causing descendant to emit bubbling lostpointercapture
+    descendant.dispatchEvent(new EventCtor('pointermove', {
+      bubbles: true, clientX: 220, clientY: 200, pointerId: 1, pointerType: 'touch',
+    }));
+    const transferLost = new Event('lostpointercapture', { bubbles: true });
+    Object.defineProperty(transferLost, 'pointerId', { value: 1 });
+    descendant.dispatchEvent(transferLost);
+
+    expect(entriesEl.classList.contains('is-dragging')).toBe(true);
+
+    // Continuing swipe and releasing must still advance to next card
+    entriesEl.dispatchEvent(new EventCtor('pointermove', {
+      bubbles: true, clientX: 120, clientY: 200, pointerId: 1, pointerType: 'touch',
+    }));
+    window.dispatchEvent(new EventCtor('pointerup', {
+      bubbles: true, clientX: 120, clientY: 200, pointerId: 1, pointerType: 'touch',
+    }));
+    expect(activeTitle()).toBe('double down');
+  });
+
   it('clears pending undo focus when the undo request fails', async () => {
     const store = sampleEntries.map((item) => ({ ...item }));
     let failNextUndo = false;
