@@ -4,6 +4,8 @@
 
 [生产站点](https://phrasefolio.fullstackjam.com)由 Worker `phrasefolio` 提供，自定义域名写在 `wrangler.jsonc`。
 
+有同组笔记的卡片可展开「相近表达」。首批 10 个场景每组对照 2–3 种说法，显示中文区别和笔记中的原句。搜索、来源和认识状态筛选只决定显示哪些卡片，展开后仍可读到同组原句。分组在 `src/comparisons.js` 中维护，至少两条匹配的笔记有原句时才显示。
+
 ## 本地运行
 
 需要 Node.js 22 或更新版本。

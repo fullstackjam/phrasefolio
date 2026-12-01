@@ -1,4 +1,5 @@
 import { sourceCodes, sourceOptions, splitSources } from '../public/sources.js';
+import { comparisonsByEntry } from './comparisons.js';
 
 const textFields = [
   'original_sentence', 'meaning_zh', 'usage_note', 'example', 'scene_zh',
@@ -96,6 +97,10 @@ export async function listEntries(db, params) {
     (!sourceText || splitSources(entry.source).includes(sourceText)) &&
     (!query || searchFields.some((field) => entry[field].toLowerCase().includes(query)))
   );
+  const comparisons = comparisonsByEntry(results);
+  for (const entry of entries) {
+    if (comparisons.has(entry.id)) entry.comparisons = comparisons.get(entry.id);
+  }
   return { entries, total: results.length, count: entries.length, sources };
 }
 
