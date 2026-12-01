@@ -33,7 +33,9 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      - run: npm run lint
       - run: npm test
+      - run: npm run test:smoke
       - name: Check Worker bundle and bindings
         run: npm run upload-version -- --dry-run
       - name: Upload or deploy Worker version

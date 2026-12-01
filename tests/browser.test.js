@@ -329,18 +329,243 @@ describe('mobile swipe card deck', () => {
     document.getElementById('deck-next').click();
     expect(activeTitle()).toBe('double down');
     document.querySelector('[data-active-slot="true"] .mark').click();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-
-    expect(activeTitle()).toBe('iron out');
-    expect(document.getElementById('deck-counter').textContent).toBe('2 / 2');
-    expect(document.getElementById('undo').hidden).toBe(false);
+    await vi.waitFor(() => {
+      expect(activeTitle()).toBe('iron out');
+      expect(document.getElementById('deck-counter').textContent).toBe('2 / 2');
+      expect(document.getElementById('undo').hidden).toBe(false);
+    });
 
     // Undo should restore "double down" and focus it
     document.getElementById('undo').click();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.waitFor(() => {
+      expect(activeTitle()).toBe('double down');
+      expect(document.getElementById('deck-counter').textContent).toBe('2 / 3');
+    });
+  });
 
+  it('recovers swipe handling when pointerup happens outside the deck container', async () => {
+    await boot(async (input) => {
+      if (requestUrl(input).includes('/api/session')) {
+        return jsonResponse({ access: true, principal: 'human', logout: logoutUrl });
+      }
+      return jsonResponse({ entries: sampleEntries, total: 3, count: 3, sources: [] });
+    }, { mobile: true });
+
+    const entriesEl = document.getElementById('entries');
+    const EventCtor = globalThis.PointerEvent ?? MouseEvent;
+
+    // Start inside deck, move vertically into scroll mode (no pointer capture), release on window outside #entries
+    entriesEl.dispatchEvent(new EventCtor('pointerdown', {
+      bubbles: true, clientX: 200, clientY: 300, pointerId: 1, pointerType: 'mouse', button: 0,
+    }));
+    entriesEl.dispatchEvent(new EventCtor('pointermove', {
+      bubbles: true, clientX: 198, clientY: 220, pointerId: 1, pointerType: 'mouse',
+    }));
+    window.dispatchEvent(new EventCtor('pointerup', {
+      bubbles: true, clientX: 198, clientY: 220, pointerId: 1, pointerType: 'mouse',
+    }));
+
+    // Subsequent horizontal swipe must still work
+    swipe(entriesEl, { startX: 280, endX: 120 });
+    expect(activeTitle()).toBe('double down');
+  });
+
+  it('resets drag state when pointer capture is lost mid-swipe', async () => {
+    await boot(async (input) => {
+      if (requestUrl(input).includes('/api/session')) {
+        return jsonResponse({ access: true, principal: 'human', logout: logoutUrl });
+      }
+      return jsonResponse({ entries: sampleEntries, total: 3, count: 3, sources: [] });
+    }, { mobile: true });
+
+    const entriesEl = document.getElementById('entries');
+    const EventCtor = globalThis.PointerEvent ?? MouseEvent;
+
+    entriesEl.dispatchEvent(new EventCtor('pointerdown', {
+      bubbles: true, clientX: 280, clientY: 200, pointerId: 1, pointerType: 'touch',
+    }));
+    entriesEl.dispatchEvent(new EventCtor('pointermove', {
+      bubbles: true, clientX: 180, clientY: 200, pointerId: 1, pointerType: 'touch',
+    }));
+    expect(entriesEl.classList.contains('is-dragging')).toBe(true);
+
+    const lost = new Event('lostpointercapture', { bubbles: true });
+    Object.defineProperty(lost, 'pointerId', { value: 1 });
+    entriesEl.dispatchEvent(lost);
+
+    expect(entriesEl.classList.contains('is-dragging')).toBe(false);
+    expect(activeTitle()).toBe('follow through');
+
+    // Subsequent swipe must still work
+    swipe(entriesEl, { startX: 280, endX: 120 });
+    expect(activeTitle()).toBe('double down');
+  });
+
+  it('ignores bubbling lostpointercapture from card descendants during touch swipe', async () => {
+    await boot(async (input) => {
+      if (requestUrl(input).includes('/api/session')) {
+        return jsonResponse({ access: true, principal: 'human', logout: logoutUrl });
+      }
+      return jsonResponse({ entries: sampleEntries, total: 3, count: 3, sources: [] });
+    }, { mobile: true });
+
+    const entriesEl = document.getElementById('entries');
+    const descendant = entriesEl.querySelector('[data-active-slot="true"] h2');
+    const EventCtor = globalThis.PointerEvent ?? MouseEvent;
+
+    // Touch start on a card descendant (implicit pointer capture target on touch devices)
+    descendant.dispatchEvent(new EventCtor('pointerdown', {
+      bubbles: true, clientX: 280, clientY: 200, pointerId: 1, pointerType: 'touch',
+    }));
+    // Horizontal move transfers capture to #entries, causing descendant to emit bubbling lostpointercapture
+    descendant.dispatchEvent(new EventCtor('pointermove', {
+      bubbles: true, clientX: 220, clientY: 200, pointerId: 1, pointerType: 'touch',
+    }));
+    const transferLost = new Event('lostpointercapture', { bubbles: true });
+    Object.defineProperty(transferLost, 'pointerId', { value: 1 });
+    descendant.dispatchEvent(transferLost);
+
+    expect(entriesEl.classList.contains('is-dragging')).toBe(true);
+
+    // Continuing swipe and releasing must still advance to next card
+    entriesEl.dispatchEvent(new EventCtor('pointermove', {
+      bubbles: true, clientX: 120, clientY: 200, pointerId: 1, pointerType: 'touch',
+    }));
+    window.dispatchEvent(new EventCtor('pointerup', {
+      bubbles: true, clientX: 120, clientY: 200, pointerId: 1, pointerType: 'touch',
+    }));
+    expect(activeTitle()).toBe('double down');
+  });
+
+  it('clears pending undo focus when the undo request fails', async () => {
+    const store = sampleEntries.map((item) => ({ ...item }));
+    let failNextUndo = false;
+    let prependExtra = false;
+    const extraEntry = {
+      id: 4,
+      expression: 'circle back',
+      seen_count: 5,
+      known: false,
+      scene_zh: '稍后再回来讨论。',
+      meaning_zh: '回头再聊',
+      usage_note: '',
+      example: 'Let us circle back tomorrow.',
+      original_sentence: 'We can circle back after launch.',
+      source: '',
+    };
+
+    await boot(async (input, init) => {
+      const url = requestUrl(input);
+      if (url.includes('/api/session')) {
+        return jsonResponse({ access: true, principal: 'human', logout: logoutUrl });
+      }
+      const match = url.match(/\/api\/entries\/(\d+)\/known/);
+      if (match) {
+        const id = Number(match[1]);
+        const body = JSON.parse(init.body);
+        if (!body.known && failNextUndo) {
+          failNextUndo = false;
+          prependExtra = true;
+          return jsonResponse({ error: '服务暂时不可用' }, 503);
+        }
+        const item = store.find((entry) => entry.id === id);
+        item.known = body.known;
+        return jsonResponse(item);
+      }
+      const base = prependExtra ? [extraEntry, ...store] : store;
+      const listItems = url.includes('known=false') ? base.filter((entry) => !entry.known) : base;
+      return jsonResponse({ entries: listItems, total: base.length, count: listItems.length, sources: [] });
+    }, { mobile: true });
+
+    // Move to second card ("double down") and mark it known -> active becomes "iron out"
+    document.getElementById('deck-next').click();
+    expect(activeTitle()).toBe('double down');
+    document.querySelector('[data-active-slot="true"] .mark').click();
+    await vi.waitFor(() => {
+      expect(activeTitle()).toBe('iron out');
+      expect(document.getElementById('undo').hidden).toBe(false);
+    });
+
+    // Fail the undo; refresh returns a prepended entry shifting "iron out" from index 1 to index 2.
+    // Because pendingFocusEntryId must be cleared on failure, active card stays on "iron out".
+    failNextUndo = true;
+    document.getElementById('undo').click();
+    await vi.waitFor(() => {
+      expect(document.getElementById('notice-text').textContent).toBe('标记保存失败，请重试。');
+      expect(document.getElementById('deck-counter').textContent).toBe('3 / 3');
+    });
+    expect(activeTitle()).toBe('iron out');
+  });
+
+  it('animates deck transitions when viewport has width and handles interruption and snap-back', async () => {
+    await boot(async (input) => {
+      if (requestUrl(input).includes('/api/session')) {
+        return jsonResponse({ access: true, principal: 'human', logout: logoutUrl });
+      }
+      return jsonResponse({ entries: sampleEntries, total: 3, count: 3, sources: [] });
+    }, { mobile: true });
+
+    const entriesEl = document.getElementById('entries');
+    Object.defineProperty(entriesEl, 'clientWidth', { value: 390, configurable: true });
+
+    const finishTransition = () => {
+      const track = entriesEl.querySelector('.deck-track');
+      const event = new Event('transitionend', { bubbles: true });
+      Object.defineProperty(event, 'propertyName', { value: 'transform' });
+      track.dispatchEvent(event);
+    };
+
+    // Next starts CSS transform transition instead of jumping immediately
+    document.getElementById('deck-next').click();
+    const firstTrack = entriesEl.querySelector('.deck-track');
+    expect(firstTrack.classList.contains('is-animating')).toBe(true);
+    expect(firstTrack.style.transform).toBe('translate3d(-200%, 0, 0)');
+    expect(activeTitle()).toBe('follow through');
+
+    // Completing transition advances to card 2
+    finishTransition();
     expect(activeTitle()).toBe('double down');
     expect(document.getElementById('deck-counter').textContent).toBe('2 / 3');
+
+    // Rapid interruption: start going to card 3, then press prev mid-transition
+    document.getElementById('deck-next').click();
+    expect(entriesEl.querySelector('.deck-track').style.transform).toBe('translate3d(-200%, 0, 0)');
+    document.getElementById('deck-prev').click();
+    expect(entriesEl.querySelector('.deck-track').style.transform).toBe('translate3d(0%, 0, 0)');
+    finishTransition();
+    expect(activeTitle()).toBe('double down');
+
+    // Slow short drag below threshold snaps back to current card
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const EventCtor = globalThis.PointerEvent ?? MouseEvent;
+    entriesEl.dispatchEvent(new EventCtor('pointerdown', {
+      bubbles: true, clientX: 250, clientY: 200, pointerId: 2, pointerType: 'touch',
+    }));
+    now = 1500;
+    entriesEl.dispatchEvent(new EventCtor('pointermove', {
+      bubbles: true, clientX: 220, clientY: 200, pointerId: 2, pointerType: 'touch',
+    }));
+    entriesEl.dispatchEvent(new EventCtor('pointerup', {
+      bubbles: true, clientX: 220, clientY: 200, pointerId: 2, pointerType: 'touch',
+    }));
+    expect(entriesEl.querySelector('.deck-track').style.transform).toBe('translate3d(-100%, 0, 0)');
+    finishTransition();
+    expect(activeTitle()).toBe('double down');
+
+    // Cancelled large drag also snaps back without advancing
+    entriesEl.dispatchEvent(new EventCtor('pointerdown', {
+      bubbles: true, clientX: 300, clientY: 200, pointerId: 3, pointerType: 'touch',
+    }));
+    entriesEl.dispatchEvent(new EventCtor('pointermove', {
+      bubbles: true, clientX: 100, clientY: 200, pointerId: 3, pointerType: 'touch',
+    }));
+    entriesEl.dispatchEvent(new EventCtor('pointercancel', {
+      bubbles: true, clientX: 100, clientY: 200, pointerId: 3, pointerType: 'touch',
+    }));
+    expect(entriesEl.querySelector('.deck-track').style.transform).toBe('translate3d(-100%, 0, 0)');
+    finishTransition();
+    expect(activeTitle()).toBe('double down');
   });
 
   it('collapses sources after the word content and keeps the mark button', async () => {
