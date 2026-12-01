@@ -161,6 +161,7 @@ h1 { font-family: var(--serif); font-size: clamp(2rem, 5.8vw, 3.25rem); line-hei
 
   body.is-deck {
     height: 100vh;
+    /* biome-ignore lint/suspicious/noDuplicateProperties: fallback for browsers without dvh */
     height: 100dvh;
     overflow: hidden;
     display: flex;

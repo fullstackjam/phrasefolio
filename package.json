@@ -4,12 +4,16 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
+    "lint": "biome lint --error-on-warnings .",
     "test": "vitest run",
+    "test:smoke": "node scripts/smoke-browser.mjs",
     "deploy": "node scripts/deploy.mjs",
     "upload-version": "node scripts/deploy.mjs upload-version"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
     "happy-dom": "^21.0.4",
+    "playwright-core": "^1.65.1",
     "vitest": "^5.1.1",
     "wrangler": "4.152.0"
   },
