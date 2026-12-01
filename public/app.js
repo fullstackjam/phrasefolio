@@ -143,6 +143,27 @@ function renderEntry(entry) {
     field.textContent = text;
     field.parentElement.hidden = !text;
   }
+  const comparisons = card.querySelector('.entry-comparisons');
+  for (const { title, members } of entry.comparisons ?? []) {
+    comparisons.hidden = false;
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    const group = document.createElement('dl');
+    for (const member of members) {
+      const item = document.createElement('div');
+      const phrase = document.createElement('dt');
+      phrase.lang = 'en';
+      phrase.textContent = member.expression;
+      const distinction = document.createElement('dd');
+      distinction.textContent = member.distinction;
+      const original = document.createElement('dd');
+      original.lang = 'en';
+      original.textContent = member.original_sentence;
+      item.append(phrase, distinction, original);
+      group.append(item);
+    }
+    comparisons.append(heading, group);
+  }
   const sourceList = card.querySelector('.entry-source');
   const sourceParts = splitSources(entry.source);
   for (const text of sourceParts) {
@@ -278,7 +299,7 @@ async function changeKnown(entry, known, { focusOnSuccess = false } = {}) {
   try {
     const saved = await api('/entries/' + entry.id + '/known', { data: { known } });
     if (markRequests.get(entry.id) !== change) return;
-    if (loaded) loaded.entries = loaded.entries.map((item) => item.id === saved.id ? saved : item);
+    if (loaded) loaded.entries = loaded.entries.map((item) => item.id === saved.id ? { ...item, ...saved } : item);
     notify(known ? '已标为认识' : '已撤销认识标记', known ? saved : undefined);
   } catch (error) {
     if (markRequests.get(entry.id) !== change) return;
